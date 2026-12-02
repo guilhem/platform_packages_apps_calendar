@@ -45,10 +45,11 @@ public class DisplayMonthTest extends AndroidTestCase {
         try {
             for (String zone : new String[] {"Europe/Paris", "America/Los_Angeles"}) {
                 Locale.setDefault(Locale.forLanguageTag("fr-u-ca-frrev"));
-                assertWeek(2026, 9, 21, zone, new int[] {5, 6, 1, 2, 3, 4, 5}, 2, 17);
-                assertWeek(2027, 9, 20, zone, new int[] {3, 4, 5, 1, 2, 3, 4}, 3, 18);
+                assertWeek(2024, 9, 16, zone, new int[] {30, 1, 2, 3, 4, 5, 1}, 1, 8, 18);
+                assertWeek(2026, 9, 21, zone, new int[] {5, 6, 1, 2, 3, 4, 5}, 2, 9, 17);
+                assertWeek(2027, 9, 20, zone, new int[] {3, 4, 5, 1, 2, 3, 4}, 3, 9, 18);
                 Locale.setDefault(Locale.FRANCE);
-                assertWeek(2026, 9, 21, zone, new int[] {21, 22, 23, 24, 25, 26, 27}, 7, 1);
+                assertWeek(2026, 9, 21, zone, new int[] {21, 22, 23, 24, 25, 26, 27}, 7, 9, 1);
             }
         } finally {
             Locale.setDefault(saved);
@@ -56,11 +57,11 @@ public class DisplayMonthTest extends AndroidTestCase {
     }
 
     private void assertWeek(int year, int month, int day, String zone, int[] labels,
-            int focusDays, int firstOfMonth) {
+            int focusDays, int firstMonth, int firstOfMonth) {
         Time monday = date(year, month, day, zone);
         int start = julian(monday);
         int focus = new DisplayMonth().firstDay(monday);
-        assertEquals(julian(date(year, month, firstOfMonth, zone)), focus);
+        assertEquals(julian(date(year, firstMonth, firstOfMonth, zone)), focus);
         MonthWeekEventsView row = new MonthWeekEventsView(getContext());
         HashMap<String, Integer> params = new HashMap<>();
         params.put(SimpleWeekView.VIEW_PARAMS_WEEK,
@@ -73,6 +74,9 @@ public class DisplayMonthTest extends AndroidTestCase {
         for (int i = 0; i < labels.length; i++) {
             assertEquals(Integer.toString(labels[i]), row.mDayNumbers[i]);
             assertEquals(i < focusDays, row.mFocusDay[i]);
+            if (i > 0) {
+                assertEquals(labels[i] == 1, row.mOddMonth[i] != row.mOddMonth[i - 1]);
+            }
             Time hit = row.getDayFromLocation((i + 0.5f) * 100);
             Time expected = date(year, month, day + i, zone);
             assertEquals(expected.toMillis(false), hit.toMillis(false));
