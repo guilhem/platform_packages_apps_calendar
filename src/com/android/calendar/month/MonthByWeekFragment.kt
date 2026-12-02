@@ -137,7 +137,7 @@ class MonthByWeekFragment @JvmOverloads constructor(
         // -1 to ensure we get all day events from any time zone
         mTempTime.setJulianDay(mFirstLoadedJulianDay - 1)
         val start: Long = mTempTime.toMillis(true)
-        mLastLoadedJulianDay = mFirstLoadedJulianDay + (mNumWeeks + 2 * WEEKS_BUFFER) * 7
+        mLastLoadedJulianDay = mFirstLoadedJulianDay + (mNumWeeks + 2 * WEEKS_BUFFER) * rowDayCapacity
         // +1 to ensure we get all day events from any time zone
         mTempTime.setJulianDay(mLastLoadedJulianDay + 1)
         val end: Long = mTempTime.toMillis(true)
@@ -300,7 +300,7 @@ class MonthByWeekFragment @JvmOverloads constructor(
         synchronized(mUpdateLoader) {
             mFirstLoadedJulianDay =
                     (Time.getJulianDay(mSelectedDay.toMillis(true), mSelectedDay.gmtoff) -
-                            mNumWeeks * 7 / 2)
+                            mNumWeeks * rowDayCapacity / 2)
             mEventUri = updateUri()
             val where = updateWhere()
             loader = CursorLoader(
@@ -382,12 +382,12 @@ class MonthByWeekFragment @JvmOverloads constructor(
     override fun handleEvent(event: CalendarController.EventInfo?) {
         if (event?.eventType === EventType.GO_TO) {
             var animate = true
-            if (mDaysPerWeek * mNumWeeks * 2 < Math.abs(
+            if (rowDayCapacity * mNumWeeks * 2 < Math.abs(
                             Time.getJulianDay(event.selectedTime?.toMillis(true) as Long,
                                     event.selectedTime?.gmtoff as Long) -
                                     Time.getJulianDay(mFirstVisibleDay.toMillis(true) as Long,
                                             mFirstVisibleDay.gmtoff as Long) -
-                                    mDaysPerWeek * mNumWeeks / 2L
+                                    rowDayCapacity * mNumWeeks / 2L
                     )
             ) {
                 animate = false
@@ -420,7 +420,7 @@ class MonthByWeekFragment @JvmOverloads constructor(
         super.setMonthDisplayed(time, updateHighlight)
         if (!mIsMiniMonth) {
             var useSelected = false
-            if (time.year == mDesiredDay.year && time.month == mDesiredDay.month) {
+            if (mCurrentMonthDisplayed == firstDayOfMonth(mDesiredDay)) {
                 mSelectedDay.set(mDesiredDay)
                 mAdapter?.setSelectedDay(mDesiredDay)
                 useSelected = true
@@ -436,8 +436,8 @@ class MonthByWeekFragment @JvmOverloads constructor(
             }
             val newTime: Long = mSelectedDay.normalize(true)
             if (newTime != controller?.time && mUserScrolled) {
-                val offset: Long =
-                        if (useSelected) 0 else DateUtils.WEEK_IN_MILLIS * mNumWeeks / 3.toLong()
+                val offset: Long = if (useSelected || showsDecades) 0
+                        else DateUtils.WEEK_IN_MILLIS * mNumWeeks / 3L
                 controller?.time = (newTime + offset)
             }
             controller?.sendEvent(

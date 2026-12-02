@@ -15,6 +15,7 @@
  */
 package com.android.calendar.month
 
+import com.android.calendar.DisplayMonth
 import com.android.calendar.R
 import com.android.calendar.Utils
 import android.app.Activity
@@ -35,6 +36,7 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
 import android.widget.AbsListView
 import android.widget.AbsListView.OnScrollListener
+import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import java.util.Calendar
@@ -52,14 +54,15 @@ import java.util.Locale
  *
  */
 open class SimpleDayPickerFragment(initialTime: Long) : ListFragment(), OnScrollListener {
-    protected var WEEK_MIN_VISIBLE_HEIGHT = 12
     protected var BOTTOM_BUFFER = 20
     protected var mSaturdayColor = 0
     protected var mSundayColor = 0
     protected var mDayNameColor = 0
 
+    private val mDisplayMonth = DisplayMonth()
+
     // You can override these numbers to get a different appearance
-    @JvmField protected var mNumWeeks = 6
+    @JvmField protected var mNumWeeks = if (mDisplayMonth.usesDecades) 3 else 6
     @JvmField protected var mShowWeekNumber = false
     @JvmField protected var mDaysPerWeek = 7
 
@@ -94,14 +97,19 @@ open class SimpleDayPickerFragment(initialTime: Long) : ListFragment(), OnScroll
     // The last name announced by accessibility
     protected var mPrevMonthName: CharSequence? = null
 
-    // which month should be displayed/highlighted [0-11]
+    // Julian day of the first day in the highlighted month.
     protected var mCurrentMonthDisplayed = 0
 
     // used for tracking during a scroll
     protected var mPreviousScrollPosition: Long = 0
 
-    // used for tracking which direction the view is scrolling
-    protected var mIsScrollingUp = false
+    // A user scroll selects the visible month. A jump to a date keeps the requested month.
+    private var mTrackScrollMonth = true
+    protected val showsDecades: Boolean get() = mDisplayMonth.usesDecades
+    protected val rowDayCapacity: Int get() =
+            if (showsDecades) DisplayMonth.DAYS_PER_DECADE else mDaysPerWeek
+
+    protected fun firstDayOfMonth(date: Time): Int = mDisplayMonth.firstDay(date)
 
     // used for tracking what state listview is in
     protected var mPreviousScrollState: Int = OnScrollListener.SCROLL_STATE_IDLE
@@ -164,7 +172,6 @@ open class SimpleDayPickerFragment(initialTime: Long) : ListFragment(), OnScroll
         if (mScale == 0f) {
             mScale = activity.getResources().getDisplayMetrics().density
             if (mScale != 1f) {
-                WEEK_MIN_VISIBLE_HEIGHT *= mScale.toInt()
                 BOTTOM_BUFFER *= mScale.toInt()
                 LIST_TOP_OFFSET *= mScale.toInt()
             }
@@ -211,9 +218,7 @@ open class SimpleDayPickerFragment(initialTime: Long) : ListFragment(), OnScroll
         }
         val julianDay: Int = child.getFirstJulianDay()
         mFirstVisibleDay.setJulianDay(julianDay)
-        // set the title to the month of the second week
-        mTempTime.setJulianDay(julianDay + DAYS_PER_WEEK)
-        setMonthDisplayed(mTempTime, true)
+        setMonthDisplayed(mSelectedDay, true)
     }
 
     /**
@@ -288,7 +293,27 @@ open class SimpleDayPickerFragment(initialTime: Long) : ListFragment(), OnScroll
      * label text. Override this to set up a custom header.
      */
     protected fun updateHeader() {
-        var label: TextView = mDayNamesHeader!!.findViewById(R.id.wk_label) as TextView
+        val header = mDayNamesHeader!!
+        var label: TextView = header.findViewById(R.id.wk_label) as TextView
+        if (showsDecades) {
+            label.visibility = View.GONE
+            val template = header.getChildAt(1) as TextView
+            while (header.childCount <= DisplayMonth.DAYS_PER_DECADE) {
+                val day = TextView(header.context)
+                day.gravity = template.gravity
+                day.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, template.textSize)
+                header.addView(day, LinearLayout.LayoutParams(
+                        template.layoutParams as LinearLayout.LayoutParams))
+            }
+            for (column in 0 until DisplayMonth.DAYS_PER_DECADE) {
+                val day = header.getChildAt(column + 1) as TextView
+                day.visibility = View.VISIBLE
+                day.text = DisplayMonth.shortDecadeColumnName(column)
+                day.contentDescription = DisplayMonth.decadeColumnName(column)
+                day.setTextColor(mDayNameColor)
+            }
+            return
+        }
         if (mShowWeekNumber) {
             label.setVisibility(View.VISIBLE)
         } else {
@@ -375,8 +400,8 @@ open class SimpleDayPickerFragment(initialTime: Long) : ListFragment(), OnScroll
         var millis: Long = mTempTime.normalize(true)
         // Get the week we're going to
         // TODO push Util function into Calendar public api.
-        var position: Int = Utils.getWeeksSinceEpochFromJulianDay(
-                Time.getJulianDay(millis, mTempTime.gmtoff), mFirstDayOfWeek)
+        val adapter = mAdapter ?: return false
+        var position = adapter.positionForDay(Time.getJulianDay(millis, mTempTime.gmtoff))
         var child: View?
         var i = 0
         var top = 0
@@ -412,12 +437,11 @@ open class SimpleDayPickerFragment(initialTime: Long) : ListFragment(), OnScroll
         // Check if the selected day is now outside of our visible range
         // and if so scroll to the month that contains it
         if (position < firstPosition || position > lastPosition || forceScroll) {
-            mFirstDayOfMonth.set(mTempTime)
-            mFirstDayOfMonth.monthDay = 1
-            millis = mFirstDayOfMonth.normalize(true)
+            mTrackScrollMonth = false
+            millis = mFirstDayOfMonth.setJulianDay(firstDayOfMonth(mTempTime))
             setMonthDisplayed(mFirstDayOfMonth, true)
-            position = Utils.getWeeksSinceEpochFromJulianDay(
-                    Time.getJulianDay(millis, mFirstDayOfMonth.gmtoff), mFirstDayOfWeek)
+            position = adapter.positionForDay(
+                    Time.getJulianDay(millis, mFirstDayOfMonth.gmtoff))
             mPreviousScrollState = OnScrollListener.SCROLL_STATE_FLING
             if (animate) {
                 mListView?.smoothScrollToPositionFromTop(
@@ -456,71 +480,17 @@ open class SimpleDayPickerFragment(initialTime: Long) : ListFragment(), OnScroll
                                 child.getBottom()).toLong()
         mFirstVisibleDay.setJulianDay(child.getFirstJulianDay())
 
-        // If we have moved since our last call update the direction
-        mIsScrollingUp = if (currScroll < mPreviousScrollPosition) {
-            true
-        } else if (currScroll > mPreviousScrollPosition) {
-            false
-        } else {
-            return
-        }
+        if (currScroll == mPreviousScrollPosition) return
         mPreviousScrollPosition = currScroll
         mPreviousScrollState = mCurrentScrollState
-        updateMonthHighlight(mListView as? AbsListView)
-    }
-
-    /**
-     * Figures out if the month being shown has changed and updates the
-     * highlight if needed
-     *
-     * @param view The ListView containing the weeks
-     */
-    private fun updateMonthHighlight(view: AbsListView?) {
-        var child = view?.getChildAt(0) as? SimpleWeekView
-        if (child == null) {
-            return
-        }
-
-        // Figure out where we are
-        val offset = if (child.getBottom() < WEEK_MIN_VISIBLE_HEIGHT) 1 else 0
-        // Use some hysteresis for checking which month to highlight. This
-        // causes the month to transition when two full weeks of a month are
-        // visible.
-        child = view?.getChildAt(SCROLL_HYST_WEEKS + offset) as? SimpleWeekView
-        if (child == null) {
-            return
-        }
-
-        // Find out which month we're moving into
-        val month: Int
-        month = if (mIsScrollingUp) {
-            child.getFirstMonth()
-        } else {
-            child.getLastMonth()
-        }
-
-        // And how it relates to our current highlighted month
-        val monthDiff: Int
-        monthDiff = if (mCurrentMonthDisplayed == 11 && month == 0) {
-            1
-        } else if (mCurrentMonthDisplayed == 0 && month == 11) {
-            -1
-        } else {
-            month - mCurrentMonthDisplayed
-        }
-
-        // Only switch months if we're scrolling away from the currently
-        // selected month
-        if (monthDiff != 0) {
-            var julianDay: Int = child.getFirstJulianDay()
-            if (mIsScrollingUp) {
-                // Takes the start of the week
-            } else {
-                // Takes the start of the following week
-                julianDay += DAYS_PER_WEEK
+        if (mTrackScrollMonth) {
+            val first = child.getFirstJulianDay()
+            val anchor = if (showsDecades) first else DisplayMonth.scrollDay(first, child.top,
+                    child.height)
+            mTempTime.setJulianDay(anchor)
+            if (firstDayOfMonth(mTempTime) != mCurrentMonthDisplayed) {
+                setMonthDisplayed(mTempTime, mCurrentScrollState == OnScrollListener.SCROLL_STATE_IDLE)
             }
-            mTempTime.setJulianDay(julianDay)
-            setMonthDisplayed(mTempTime, false)
         }
     }
 
@@ -538,7 +508,7 @@ open class SimpleDayPickerFragment(initialTime: Long) : ListFragment(), OnScroll
         if (!TextUtils.equals(oldMonth, mMonthName?.getText())) {
             mMonthName?.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_FOCUSED)
         }
-        mCurrentMonthDisplayed = time.month
+        mCurrentMonthDisplayed = firstDayOfMonth(time)
         if (updateHighlight) {
             mAdapter?.updateFocusMonth(mCurrentMonthDisplayed)
         }
@@ -564,6 +534,7 @@ open class SimpleDayPickerFragment(initialTime: Long) : ListFragment(), OnScroll
          * @param scrollState The new state it changed to
          */
         fun doScrollStateChange(view: AbsListView?, scrollState: Int) {
+            if (scrollState == OnScrollListener.SCROLL_STATE_TOUCH_SCROLL) mTrackScrollMonth = true
             mHandler.removeCallbacks(this)
             mNewState = scrollState
             mHandler.postDelayed(this, SCROLL_CHANGE_DELAY.toLong())
@@ -575,6 +546,8 @@ open class SimpleDayPickerFragment(initialTime: Long) : ListFragment(), OnScroll
                 Log.d(TAG,
                         "new scroll state: $mNewState old state: $mPreviousScrollState")
             }
+            // Resume tracking after a programmatic jump as well as a touch scroll.
+            if (mNewState == OnScrollListener.SCROLL_STATE_IDLE) mTrackScrollMonth = true
             // Fix the position after a scroll or a fling ends
             if (mNewState == OnScrollListener.SCROLL_STATE_IDLE &&
                     mPreviousScrollState != OnScrollListener.SCROLL_STATE_IDLE) {
@@ -589,9 +562,6 @@ open class SimpleDayPickerFragment(initialTime: Long) : ListFragment(), OnScroll
     companion object {
         private const val TAG = "MonthFragment"
         private const val KEY_CURRENT_TIME = "current_time"
-
-        // Affects when the month selection will change while scrolling up
-        protected const val SCROLL_HYST_WEEKS = 2
 
         // How long the GoTo fling animation should last
         @JvmStatic protected val GOTO_SCROLL_DURATION = 500

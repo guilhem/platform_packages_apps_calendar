@@ -23,6 +23,7 @@ import android.app.Service
 import android.content.Context
 import android.content.res.Resources
 import android.content.res.TypedArray
+import android.icu.util.Calendar as DisplayCalendar
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Paint.Align
@@ -83,7 +84,7 @@ class DayView(
     controller: CalendarController?,
     viewSwitcher: ViewSwitcher?,
     eventLoader: EventLoader?,
-    numDays: Int
+    private val numDays: Int
 ) : View(context), View.OnCreateContextMenuListener, ScaleGestureDetector.OnScaleGestureListener,
     View.OnClickListener, View.OnLongClickListener {
     private var mOnFlingCalled = false
@@ -112,8 +113,11 @@ class DayView(
     private var mFirstJulianDay = 0
     private var mLoadedFirstJulianDay = -1
     private var mLastJulianDay = 0
-    private var mMonthLength = 0
-    private var mFirstVisibleDate = 0
+    private var mVisibleDayNumbers = IntArray(0)
+    private var mDayLabels: Array<String?>? = null
+    private val mDisplayMonth = DisplayMonth()
+    private val mUsesDecades = numDays == 7 && mDisplayMonth.usesDecades
+    private var mInDecade = false
     private var mFirstVisibleDayOfWeek = 0
     private var mEarliestStartHour: IntArray? = null // indexed by the week day offset
     private var mHasAllDayEvent: BooleanArray? = null // indexed by the week day offset
@@ -531,15 +535,16 @@ class DayView(
         mBaseDate = Time(Utils.getTimeZone(context, mTZUpdater))
         val millis: Long = System.currentTimeMillis()
         mBaseDate?.set(millis)
-        mEarliestStartHour = IntArray(mNumDays)
-        mHasAllDayEvent = BooleanArray(mNumDays)
+        val maxDays = if (mUsesDecades) DisplayMonth.DAYS_PER_DECADE else numDays
+        mEarliestStartHour = IntArray(maxDays)
+        mHasAllDayEvent = BooleanArray(maxDays)
 
         // mLines is the array of points used with Canvas.drawLines() in
         // drawGridBackground() and drawAllDayEvents().  Its size depends
         // on the max number of lines that can ever be drawn by any single
         // drawLines() call in either of those methods.
         val maxGridLines = (24 + 1 + // max horizontal lines we might draw
-            (mNumDays + 1)) // max vertical lines we might draw
+            (maxDays + 1)) // max vertical lines we might draw
         mLines = FloatArray(maxGridLines * 4)
     }
 
@@ -757,7 +762,7 @@ class DayView(
         end.normalize(true)
         var formatFlags: Long = DateUtils.FORMAT_SHOW_DATE.toLong() or
             DateUtils.FORMAT_SHOW_YEAR.toLong()
-        if (mNumDays != 1) {
+        if (mNumDays != 1 && !mInDecade) {
             // Don't show day of the month if for multi-day view
             formatFlags = formatFlags or DateUtils.FORMAT_NO_MONTH_DAY.toLong()
 
@@ -815,17 +820,43 @@ class DayView(
     }
 
     private fun recalc() {
-        // Set the base date to the beginning of the week if we are displaying
-        // 7 days at a time.
-        if (mNumDays == 7) {
-            adjustToBeginningOfWeek(mBaseDate)
+        val date = mBaseDate!!
+        val day = Time.getJulianDay(date.toMillis(false), date.gmtoff)
+        mInDecade = mUsesDecades && mDisplayMonth.containsDecade(day)
+        val days = if (mInDecade) {
+            val first = mDisplayMonth.decadeStart(mDisplayMonth.decadeRow(day))
+            if (day != first) setCivilDay(date, first)
+            mDisplayMonth.decadeSize(first)
+        } else {
+            if (numDays == 7) adjustToBeginningOfWeek(date)
+            numDays
         }
-        val start: Long = mBaseDate!!.toMillis(false /* use isDst */)
-        mFirstJulianDay = Time.getJulianDay(start, mBaseDate!!.gmtoff)
+        if (days != mNumDays) {
+            mNumDays = days
+            updateCellWidth(mViewWidth)
+        }
+        mFirstJulianDay = Time.getJulianDay(date.toMillis(false), date.gmtoff)
         mLastJulianDay = mFirstJulianDay + mNumDays - 1
-        mMonthLength = mBaseDate!!.getActualMaximum(Time.MONTH_DAY)
-        mFirstVisibleDate = mBaseDate!!.monthDay
-        mFirstVisibleDayOfWeek = mBaseDate!!.weekDay
+        mVisibleDayNumbers = IntArray(mNumDays) {
+            mDisplayMonth.at(mFirstJulianDay + it).get(DisplayCalendar.DAY_OF_MONTH)
+        }
+        mDayLabels = if (mInDecade) {
+            Array(mNumDays) { mDisplayMonth.shortDecadeLabel(mFirstJulianDay + it) }
+        } else if (numDays == 1) {
+            arrayOf(mDisplayMonth.decadeLabel(mFirstJulianDay))
+        } else null
+        mFirstVisibleDayOfWeek = date.weekDay
+    }
+
+    private fun setCivilDay(date: Time, day: Int) {
+        val hour = date.hour
+        val minute = date.minute
+        val second = date.second
+        date.setJulianDay(day)
+        date.hour = hour
+        date.minute = minute
+        date.second = second
+        date.normalize(true)
     }
 
     private fun adjustToBeginningOfWeek(time: Time?) {
@@ -846,15 +877,17 @@ class DayView(
         mViewHeight = height
         mEdgeEffectTop.setSize(mViewWidth, mViewHeight)
         mEdgeEffectBottom.setSize(mViewWidth, mViewHeight)
-        val gridAreaWidth = width - mHoursWidth
-        mCellWidth = (gridAreaWidth - mNumDays * DAY_GAP) / mNumDays
-
-        // This would be about 1 day worth in a 7 day view
-        mHorizontalSnapBackThreshold = width / 7
+        updateCellWidth(width)
         val p = Paint()
         p.setTextSize(HOURS_TEXT_SIZE)
         mHoursTextHeight = Math.abs(p.ascent()).toInt()
         remeasure(width, height)
+    }
+
+    private fun updateCellWidth(width: Int) {
+        val gridAreaWidth = width - mHoursWidth
+        mCellWidth = (gridAreaWidth - mNumDays * DAY_GAP) / mNumDays
+        mHorizontalSnapBackThreshold = width / 7
     }
 
     /**
@@ -994,21 +1027,17 @@ class DayView(
         view.mComputeSelectedEvents = true
         view.mFirstHour = mFirstHour
         view.mFirstHourOffset = mFirstHourOffset
+        view.mFirstDayOfWeek = mFirstDayOfWeek
+        view.recalc()
         view.remeasure(getWidth(), getHeight())
         view.initAllDayHeights()
         view.setSelectedEvent(null)
         view.mPrevSelectedEvent = null
-        view.mFirstDayOfWeek = mFirstDayOfWeek
         if (view.mEvents.size > 0) {
             view.mSelectionAllday = mSelectionAllday
         } else {
             view.mSelectionAllday = false
         }
-
-        // Redraw the screen so that the selection box will be redrawn.  We may
-        // have scrolled to a different part of the day in some other view
-        // so the selection box in this view may no longer be visible.
-        view.recalc()
     }
 
     /**
@@ -1071,7 +1100,8 @@ class DayView(
 
             // Announce only the changes i.e. day or hour or both
             if (dayChanged) {
-                b.append(selectedTimeForAccessibility.format("%A "))
+                val label = mDisplayMonth.decadeLabel(mSelectionDayForAccessibility)
+                b.append(label ?: selectedTimeForAccessibility.format("%A")).append(' ')
             }
             if (hourChanged) {
                 b.append(selectedTimeForAccessibility.format(if (mIs24HourFormat) "%k" else "%l%p"))
@@ -1208,19 +1238,28 @@ class DayView(
         }
         val start = Time(mBaseDate!!.timezone)
         start.set(mController.time as Long)
-        if (forward) {
-            start.monthDay += mNumDays
-        } else {
-            start.monthDay -= mNumDays
-        }
-        mController.time = start.normalize(true)
-        var newSelected: Time? = start
-        if (mNumDays == 7) {
+        val newSelected: Time
+        val end: Time
+        if (mUsesDecades) {
+            val next = mViewSwitcher.getNextView() as DayView
             newSelected = Time(start)
-            adjustToBeginningOfWeek(start)
+            setCivilDay(newSelected, adjacentPageSelection(forward))
+            mController.time = newSelected.toMillis(true)
+            start.setJulianDay(next.mFirstJulianDay)
+            end = Time(start)
+            end.setJulianDay(next.mLastJulianDay)
+            end.hour = 23
+            end.minute = 59
+            end.second = 59
+            end.normalize(true)
+        } else {
+            start.monthDay += if (forward) mNumDays else -mNumDays
+            mController.time = start.normalize(true)
+            newSelected = Time(start)
+            if (mNumDays == 7) adjustToBeginningOfWeek(start)
+            end = Time(start)
+            end.monthDay += mNumDays - 1
         }
-        val end = Time(start)
-        end.monthDay += mNumDays - 1
 
         // We have to allocate these animation objects each time we switch views
         // because that is the only way to set the animation parameters.
@@ -1717,22 +1756,20 @@ class DayView(
                 dayOfWeek -= 14
             }
             var color = mCalendarDateBannerTextColor
-            if (mNumDays == 1) {
-                if (dayOfWeek == Time.SATURDAY) {
+            val label = mDayLabels?.get(day)
+            if (label == null) {
+                val saturday = if (mNumDays == 1) dayOfWeek == Time.SATURDAY
+                        else Utils.isSaturday(day % 7, mFirstDayOfWeek)
+                val sunday = if (mNumDays == 1) dayOfWeek == Time.SUNDAY
+                        else Utils.isSunday(day % 7, mFirstDayOfWeek)
+                if (saturday) {
                     color = mWeek_saturdayColor
-                } else if (dayOfWeek == Time.SUNDAY) {
-                    color = mWeek_sundayColor
-                }
-            } else {
-                val column = day % 7
-                if (Utils.isSaturday(column, mFirstDayOfWeek)) {
-                    color = mWeek_saturdayColor
-                } else if (Utils.isSunday(column, mFirstDayOfWeek)) {
+                } else if (sunday) {
                     color = mWeek_sundayColor
                 }
             }
             p.setColor(color)
-            drawDayHeader(dayNames!![dayOfWeek], day, cell, canvas, p)
+            drawDayHeader(label ?: dayNames!![dayOfWeek], day, cell, canvas, p)
             day++
             cell++
         }
@@ -1838,17 +1875,27 @@ class DayView(
     }
 
     private fun drawDayHeader(dayStr: String?, day: Int, cell: Int, canvas: Canvas, p: Paint) {
-        var dateNum = mFirstVisibleDate + day
+        val dateNum = mVisibleDayNumbers[day]
         var x: Int
-        if (dateNum > mMonthLength) {
-            dateNum -= mMonthLength
-        }
         p.setAntiAlias(true)
         val todayIndex = mTodayJulianDay - mFirstJulianDay
         // Draw day of the month
         val dateNumStr: String = dateNum.toString()
         if (mNumDays > 1) {
             val y = (DAY_HEADER_HEIGHT - DAY_HEADER_BOTTOM_MARGIN).toFloat()
+            if (mInDecade) {
+                val left = computeDayLeftPosition(day)
+                val right = computeDayLeftPosition(day + 1)
+                val text = "$dayStr $dateNumStr"
+                p.setTextAlign(Align.CENTER)
+                p.setTextSize(DAY_HEADER_FONT_SIZE)
+                p.setTypeface(if (todayIndex == day) mBold else Typeface.DEFAULT)
+                val textWidth = p.measureText(text)
+                val available = Math.max(1, right - left - 2)
+                if (textWidth > available) p.textSize *= available / textWidth
+                canvas.drawText(text, (left + right) / 2f, y, p)
+                return
+            }
 
             // Draw day of the month
             x = computeDayLeftPosition(day + 1) - DAY_HEADER_RIGHT_MARGIN
@@ -2957,23 +3004,30 @@ class DayView(
     private fun initNextView(deltaX: Int): Boolean {
         // Change the view to the previous day or week
         val view = mViewSwitcher.getNextView() as DayView
-        val date: Time? = view.mBaseDate
-        date?.set(mBaseDate)
-        val switchForward: Boolean
-        if (deltaX > 0) {
-            date!!.monthDay -= mNumDays
-            view.setSelectedDay(mSelectionDay - mNumDays)
-            switchForward = false
+        val date = view.mBaseDate!!
+        date.set(mBaseDate)
+        val switchForward = deltaX <= 0
+        if (mUsesDecades) {
+            val target = adjacentPageSelection(switchForward)
+            setCivilDay(date, target)
+            view.setSelectedDay(target)
         } else {
-            date!!.monthDay += mNumDays
-            view.setSelectedDay(mSelectionDay + mNumDays)
-            switchForward = true
+            val offset = if (switchForward) mNumDays else -mNumDays
+            date.monthDay += offset
+            date.normalize(true)
+            view.setSelectedDay(mSelectionDay + offset)
         }
-        date?.normalize(true /* ignore isDst */)
         initView(view)
         view.layout(getLeft(), getTop(), getRight(), getBottom())
         view.reloadEvents()
         return switchForward
+    }
+
+    private fun adjacentPageSelection(forward: Boolean): Int {
+        val day = Math.max(mFirstJulianDay, Math.min(mSelectionDay, mLastJulianDay))
+        if (mInDecade) return mDisplayMonth.adjacentDecadeDay(day, forward)
+        val offset = if (forward) mNumDays else -mNumDays
+        return day + offset
     }
 
     // ScaleGestureDetector.OnScaleGestureListener

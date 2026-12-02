@@ -89,7 +89,6 @@ object Utils {
 
     // Defines used by the DNA generation code
     const val DAY_IN_MINUTES = 60 * 24
-    const val WEEK_IN_MINUTES = DAY_IN_MINUTES * 7
 
     // The work day is being counted as 6am to 8pm
     var WORK_DAY_MINUTES = 14 * 60
@@ -851,6 +850,7 @@ object Utils {
         // so round to 2.5x for the min minutes in the non-work area
         val minOtherMinutes = minMinutes * 5 / 2
         val lastJulianDay = firstJulianDay + dayXs.size - 1
+        val lastMinute = dayXs.size * DAY_IN_MINUTES - 1
         val event = Event()
         // Go through all the events for the week
         for (currEvent in events) {
@@ -927,8 +927,8 @@ object Utils {
             if (startMinute < 0) {
                 startMinute = 0
             }
-            if (endMinute >= WEEK_IN_MINUTES) {
-                endMinute = WEEK_IN_MINUTES - 1
+            if (endMinute > lastMinute) {
+                endMinute = lastMinute
             }
             // If we start before the last segment in the list ends we need to
             // start going through the list as this may conflict with other
@@ -1286,32 +1286,15 @@ object Utils {
         context: Context
     ): String {
         getTimeZone(context, null)
-        val flags: Int = DateUtils.FORMAT_SHOW_WEEKDAY
-        var dayViewText: String
-        dayViewText = if (julianDay == todayJulianDay) {
-            context.getString(
-                R.string.agenda_today,
-                mTZUtils?.formatDateRange(context, millis, millis, flags)
-                    .toString()
-            )
-        } else if (julianDay == todayJulianDay - 1) {
-            context.getString(
-                R.string.agenda_yesterday,
-                mTZUtils?.formatDateRange(context, millis, millis, flags)
-                    .toString()
-            )
-        } else if (julianDay == todayJulianDay + 1) {
-            context.getString(
-                R.string.agenda_tomorrow,
-                mTZUtils?.formatDateRange(context, millis, millis, flags)
-                    .toString()
-            )
-        } else {
-            mTZUtils?.formatDateRange(context, millis, millis, flags)
-                .toString()
+        val dayName = DisplayMonth().decadeLabel(julianDay) ?: mTZUtils?.formatDateRange(
+                context, millis, millis, DateUtils.FORMAT_SHOW_WEEKDAY).toString()
+        val dayViewText = when (julianDay) {
+            todayJulianDay -> context.getString(R.string.agenda_today, dayName)
+            todayJulianDay - 1 -> context.getString(R.string.agenda_yesterday, dayName)
+            todayJulianDay + 1 -> context.getString(R.string.agenda_tomorrow, dayName)
+            else -> dayName
         }
-        dayViewText = dayViewText.toUpperCase()
-        return dayViewText
+        return dayViewText.toUpperCase()
     }
 
     // Calculate the time until midnight + 1 second and set the handler to
@@ -1516,7 +1499,8 @@ object Utils {
         val now = Time(timezone)
         now.setToNow()
         now.normalize(false)
-        today.setDayOfMonth(now.monthDay)
+        val julianDay = Time.getJulianDay(now.toMillis(false), now.gmtoff)
+        today.setDayOfMonth(DisplayMonth().at(julianDay).get(android.icu.util.Calendar.DAY_OF_MONTH))
         icon.mutate()
         icon.setDrawableByLayerId(R.id.today_icon_day, today)
     }

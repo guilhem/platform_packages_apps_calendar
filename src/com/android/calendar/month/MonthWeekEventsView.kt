@@ -47,7 +47,6 @@ import java.util.Arrays
 import java.util.Formatter
 import java.util.HashMap
 import java.util.Iterator
-import java.util.List
 import java.util.Locale
 
 class MonthWeekEventsView
@@ -188,7 +187,7 @@ class MonthWeekEventsView
         setEvents(sortedEvents)
         // The MIN_WEEK_WIDTH is a hack to prevent the view from trying to
         // generate dna bits before its width has been fixed.
-        createDna(unsortedEvents)
+        createDna(if (mEvents == null) null else unsortedEvents)
     }
 
     /**
@@ -214,7 +213,7 @@ class MonthWeekEventsView
             if (mShowWeekNum) {
                 effectiveWidth -= SPACING_WEEK_NUMBER
             }
-            DNA_ALL_DAY_WIDTH = effectiveWidth / numDays - 2 * DNA_SIDE_PADDING
+            DNA_ALL_DAY_WIDTH = effectiveWidth / mNumDays - 2 * DNA_SIDE_PADDING
             mDNAAllDayPaint.setStrokeWidth(DNA_ALL_DAY_WIDTH.toFloat())
             mDayXs = IntArray(numDays)
             for (day in 0 until numDays) {
@@ -232,7 +231,7 @@ class MonthWeekEventsView
         if (sortedEvents == null) {
             return
         }
-        if (sortedEvents.size !== mNumDays) {
+        if (sortedEvents.size !== mValidDays) {
             if (Log.isLoggable(TAG, Log.ERROR)) {
                 Log.wtf(TAG, ("Events size must be same as days displayed: size="
                         + sortedEvents.size) + " days=" + mNumDays)
@@ -411,7 +410,7 @@ class MonthWeekEventsView
                     Configuration.ORIENTATION_LANDSCAPE
         }
         updateToday(tz)
-        mNumCells = mNumDays + 1
+        mNumCells = if (mIsDecade) mNumDays else mNumDays + 1
         if (params.containsKey(VIEW_PARAMS_ANIMATE_TODAY) && mHasToday) {
             synchronized(mAnimatorListener) {
                 if (mTodayAnimator != null) {
@@ -438,7 +437,7 @@ class MonthWeekEventsView
         mTodayTime.setToNow()
         mTodayTime.normalize(true)
         val julianToday: Int = Time.getJulianDay(mTodayTime.toMillis(false), mTodayTime.gmtoff)
-        if (julianToday >= mFirstJulianDay && julianToday < mFirstJulianDay + mNumDays) {
+        if (julianToday >= mFirstJulianDay && julianToday < mFirstJulianDay + mValidDays) {
             mHasToday = true
             mTodayIndex = julianToday - mFirstJulianDay
         } else {
@@ -501,8 +500,8 @@ class MonthWeekEventsView
 
     @Override
     protected override fun drawDaySeparators(canvas: Canvas) {
-        val lines = FloatArray(8 * 4)
-        var count = 6 * 4
+        val lines = FloatArray((mNumDays + 1) * 4)
+        var count = (mNumDays - 1) * 4
         var wkNumOffset = 0
         var i = 0
         if (mShowWeekNum) {
@@ -536,29 +535,16 @@ class MonthWeekEventsView
 
     @Override
     protected override fun drawBackground(canvas: Canvas) {
-        var i = 0
-        var offset = 0
+        val offset = if (mShowWeekNum) 1 else 0
         r.top = DAY_SEPARATOR_INNER_WIDTH
         r.bottom = mHeight
-        if (mShowWeekNum) {
-            i++
-            offset++
-        }
-        if (!mOddMonth.get(i)) {
-            while (++i < mOddMonth.size && !mOddMonth.get(i));
-            r.right = computeDayLeftPosition(i - offset)
-            r.left = 0
-            p.setColor(mMonthBGOtherColor)
-            canvas.drawRect(r, p)
-            // compute left edge for i, set up r, draw
-        } else if (!mOddMonth.get(mOddMonth.size - 1.also { i = it })) {
-            while (--i >= offset && !mOddMonth.get(i));
-            i++
-            // compute left edge for i, set up r, draw
-            r.right = mWidth
-            r.left = computeDayLeftPosition(i - offset)
-            p.setColor(mMonthBGOtherColor)
-            canvas.drawRect(r, p)
+        p.setColor(mMonthBGOtherColor)
+        for (day in 0 until mValidDays) {
+            if (!mOddMonth[day + offset]) {
+                r.left = if (day == 0) 0 else computeDayLeftPosition(day)
+                r.right = computeDayLeftPosition(day + 1)
+                canvas.drawRect(r, p)
+            }
         }
         if (mHasToday) {
             p.setColor(mMonthBGTodayColor)
@@ -590,7 +576,7 @@ class MonthWeekEventsView
         var offset = -1
         var todayIndex = mTodayIndex
         var x = 0
-        var numCount: Int = mNumDays
+        var numCount: Int = mValidDays
         if (mShowWeekNum) {
             x = SIDE_PADDING_WEEK_NUMBER + mPadding
             y = mWeekNumAscentHeight + TOP_PADDING_WEEK_NUMBER
@@ -923,9 +909,9 @@ class MonthWeekEventsView
 
     fun getDayIndexFromLocation(x: Float): Int {
         val dayStart: Int = if (mShowWeekNum) SPACING_WEEK_NUMBER + mPadding else mPadding
-        return if (x < dayStart || x > mWidth - mPadding) {
-            -1
-        } else (((x - dayStart) * mNumDays / (mWidth - dayStart - mPadding)).toInt())
+        if (x < dayStart || x >= mWidth - mPadding) return -1
+        val day = ((x - dayStart) * mNumDays / (mWidth - dayStart - mPadding)).toInt()
+        return if (day < mValidDays) day else -1
         // Selection is (x - start) / (pixels/day) == (x -s) * day / pixels
     }
 
@@ -937,7 +923,7 @@ class MonthWeekEventsView
         }
         var day: Int = mFirstJulianDay + dayPosition
         val time = Time(mTimeZone)
-        if (mWeek === 0) {
+        if (!mIsDecade && mWeek === 0) {
             // This week is weird...
             if (day < Time.EPOCH_JULIAN_DAY) {
                 day++
@@ -970,13 +956,12 @@ class MonthWeekEventsView
                         DateUtils.FORMAT_SHOW_DATE) as String
                 val accessEvent: AccessibilityEvent = AccessibilityEvent
                         .obtain(AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED)
+                decadeLabel(hover)?.let { accessEvent.text.add(it) }
                 accessEvent.getText().add(date)
                 if (mShowDetailsInMonth && mEvents != null) {
-                    val dayStart: Int = SPACING_WEEK_NUMBER + mPadding
-                    val dayPosition = ((event.getX() - dayStart) * mNumDays / (mWidth
-                            - dayStart - mPadding)).toInt()
+                    val dayPosition = getDayIndexFromLocation(event.x)
                     val events: ArrayList<Event?> = mEvents!![dayPosition]
-                    val text: List<CharSequence> = accessEvent.getText() as List<CharSequence>
+                    val text = accessEvent.text
                     for (e in events) {
                         text.add(e!!.titleAndLocation.toString() + ". ")
                         var flags: Int = DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR
