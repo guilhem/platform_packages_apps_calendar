@@ -101,7 +101,7 @@ open class SimpleDayPickerFragment(initialTime: Long) : ListFragment(), OnScroll
     protected var mPreviousScrollPosition: Long = 0
 
     // A user scroll selects the visible month. A jump to a date keeps the requested month.
-    private var mTrackScrollMonth = false
+    private var mTrackScrollMonth = true
     private val mDisplayMonth = DisplayMonth()
 
     protected fun firstDayOfMonth(date: Time): Int = mDisplayMonth.firstDay(date)
@@ -359,7 +359,6 @@ open class SimpleDayPickerFragment(initialTime: Long) : ListFragment(), OnScroll
 
         // Set the selected day
         if (setSelected) {
-            mTrackScrollMonth = false
             mSelectedDay.set(time)
             mSelectedDay.normalize(true)
         }
@@ -463,7 +462,7 @@ open class SimpleDayPickerFragment(initialTime: Long) : ListFragment(), OnScroll
             val anchor = DisplayMonth.scrollDay(child.getFirstJulianDay(), child.top, child.height)
             mTempTime.setJulianDay(anchor)
             if (firstDayOfMonth(mTempTime) != mCurrentMonthDisplayed) {
-                setMonthDisplayed(mTempTime, false)
+                setMonthDisplayed(mTempTime, mCurrentScrollState == OnScrollListener.SCROLL_STATE_IDLE)
             }
         }
     }
@@ -520,6 +519,8 @@ open class SimpleDayPickerFragment(initialTime: Long) : ListFragment(), OnScroll
                 Log.d(TAG,
                         "new scroll state: $mNewState old state: $mPreviousScrollState")
             }
+            // Resume tracking after a programmatic jump as well as a touch scroll.
+            if (mNewState == OnScrollListener.SCROLL_STATE_IDLE) mTrackScrollMonth = true
             // Fix the position after a scroll or a fling ends
             if (mNewState == OnScrollListener.SCROLL_STATE_IDLE &&
                     mPreviousScrollState != OnScrollListener.SCROLL_STATE_IDLE) {
