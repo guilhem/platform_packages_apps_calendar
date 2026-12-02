@@ -15,6 +15,8 @@
  */
 package com.android.calendar.month
 
+import android.icu.util.Calendar
+import com.android.calendar.DisplayMonth
 import com.android.calendar.R
 import com.android.calendar.Utils
 import android.app.Service
@@ -45,6 +47,8 @@ import java.util.HashMap
  *
  */
 open class SimpleWeekView(context: Context) : View(context) {
+    private val mDisplayMonth = DisplayMonth()
+
     // affects the padding on the sides of this view
     @JvmField protected var mPadding = 0
     @JvmField protected var r: Rect = Rect()
@@ -69,12 +73,6 @@ open class SimpleWeekView(context: Context) : View(context) {
 
     // The Julian day of the first day displayed by this item
     @JvmField protected var mFirstJulianDay = -1
-
-    // The month of the first day in this week
-    @JvmField protected var firstMonth = -1
-
-    // The month of the last day in this week
-    @JvmField protected var lastMonth = -1
 
     // The position of this week, equivalent to weeks since the week of Jan 1st,
     // 1970
@@ -193,7 +191,6 @@ open class SimpleWeekView(context: Context) : View(context) {
             time.normalize(true)
         }
         mFirstJulianDay = Time.getJulianDay(time.toMillis(true), time.gmtoff)
-        firstMonth = time.month
 
         // Figure out what day today is
         val today = Time(tz)
@@ -203,31 +200,23 @@ open class SimpleWeekView(context: Context) : View(context) {
         val focusMonth = if (params.containsKey(VIEW_PARAMS_FOCUS_MONTH)) params.get(
                 VIEW_PARAMS_FOCUS_MONTH
         ) else DEFAULT_FOCUS_MONTH
+        val todayJulian = Time.getJulianDay(today.toMillis(false), today.gmtoff)
+        var day = mFirstJulianDay
         while (i < mNumCells) {
-            if (time.monthDay === 1) {
-                firstMonth = time.month
-            }
-            mOddMonth[i] = time.month % 2 === 1
-            if (time.month === focusMonth) {
-                mFocusDay[i] = true
-            } else {
-                mFocusDay[i] = false
-            }
-            if (time.year === today.year && time.yearDay === today.yearDay) {
+            val calendar = mDisplayMonth.at(day)
+            val dayOfMonth = calendar.get(Calendar.DAY_OF_MONTH)
+            mDayNumbers!![i] = dayOfMonth.toString()
+            val monthIndex = calendar.get(Calendar.YEAR) * (1 + calendar.getMaximum(Calendar.MONTH)) +
+                    calendar.get(Calendar.MONTH)
+            mOddMonth[i] = monthIndex % 2 == 1
+            mFocusDay[i] = day - dayOfMonth + 1 == focusMonth
+            if (day == todayJulian) {
                 mHasToday = true
                 mToday = i
             }
-            mDayNumbers!![i] = Integer.toString(time.monthDay++)
-            time.normalize(true)
+            day++
             i++
         }
-        // We do one extra add at the end of the loop, if that pushed us to a
-        // new month undo it
-        if (time.monthDay === 1) {
-            time.monthDay--
-            time.normalize(true)
-        }
-        lastMonth = time.month
         updateSelectionPositions()
     }
 
@@ -247,24 +236,6 @@ open class SimpleWeekView(context: Context) : View(context) {
         mMonthNumPaint.setColor(mFocusMonthColor)
         mMonthNumPaint.setStyle(Style.FILL)
         mMonthNumPaint.setTextAlign(Align.CENTER)
-    }
-
-    /**
-     * Returns the month of the first day in this week
-     *
-     * @return The month the first day of this view is in
-     */
-    fun getFirstMonth(): Int {
-        return firstMonth
-    }
-
-    /**
-     * Returns the month of the last day in this week
-     *
-     * @return The month the last day of this view is in
-     */
-    fun getLastMonth(): Int {
-        return lastMonth
     }
 
     /**

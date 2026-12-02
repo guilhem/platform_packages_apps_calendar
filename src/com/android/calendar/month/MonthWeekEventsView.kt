@@ -536,29 +536,16 @@ class MonthWeekEventsView
 
     @Override
     protected override fun drawBackground(canvas: Canvas) {
-        var i = 0
-        var offset = 0
+        val offset = if (mShowWeekNum) 1 else 0
         r.top = DAY_SEPARATOR_INNER_WIDTH
         r.bottom = mHeight
-        if (mShowWeekNum) {
-            i++
-            offset++
-        }
-        if (!mOddMonth.get(i)) {
-            while (++i < mOddMonth.size && !mOddMonth.get(i));
-            r.right = computeDayLeftPosition(i - offset)
-            r.left = 0
-            p.setColor(mMonthBGOtherColor)
-            canvas.drawRect(r, p)
-            // compute left edge for i, set up r, draw
-        } else if (!mOddMonth.get(mOddMonth.size - 1.also { i = it })) {
-            while (--i >= offset && !mOddMonth.get(i));
-            i++
-            // compute left edge for i, set up r, draw
-            r.right = mWidth
-            r.left = computeDayLeftPosition(i - offset)
-            p.setColor(mMonthBGOtherColor)
-            canvas.drawRect(r, p)
+        p.setColor(mMonthBGOtherColor)
+        for (day in 0 until mNumDays) {
+            if (!mOddMonth[day + offset]) {
+                r.left = if (day == 0) 0 else computeDayLeftPosition(day)
+                r.right = computeDayLeftPosition(day + 1)
+                canvas.drawRect(r, p)
+            }
         }
         if (mHasToday) {
             p.setColor(mMonthBGTodayColor)

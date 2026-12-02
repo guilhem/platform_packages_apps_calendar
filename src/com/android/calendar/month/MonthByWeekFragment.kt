@@ -420,7 +420,7 @@ class MonthByWeekFragment @JvmOverloads constructor(
         super.setMonthDisplayed(time, updateHighlight)
         if (!mIsMiniMonth) {
             var useSelected = false
-            if (time.year == mDesiredDay.year && time.month == mDesiredDay.month) {
+            if (mCurrentMonthDisplayed == firstDayOfMonth(mDesiredDay)) {
                 mSelectedDay.set(mDesiredDay)
                 mAdapter?.setSelectedDay(mDesiredDay)
                 useSelected = true

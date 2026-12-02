@@ -23,6 +23,7 @@ import android.app.Service
 import android.content.Context
 import android.content.res.Resources
 import android.content.res.TypedArray
+import android.icu.util.Calendar as DisplayCalendar
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Paint.Align
@@ -112,8 +113,7 @@ class DayView(
     private var mFirstJulianDay = 0
     private var mLoadedFirstJulianDay = -1
     private var mLastJulianDay = 0
-    private var mMonthLength = 0
-    private var mFirstVisibleDate = 0
+    private var mVisibleDayNumbers = IntArray(0)
     private var mFirstVisibleDayOfWeek = 0
     private var mEarliestStartHour: IntArray? = null // indexed by the week day offset
     private var mHasAllDayEvent: BooleanArray? = null // indexed by the week day offset
@@ -823,8 +823,10 @@ class DayView(
         val start: Long = mBaseDate!!.toMillis(false /* use isDst */)
         mFirstJulianDay = Time.getJulianDay(start, mBaseDate!!.gmtoff)
         mLastJulianDay = mFirstJulianDay + mNumDays - 1
-        mMonthLength = mBaseDate!!.getActualMaximum(Time.MONTH_DAY)
-        mFirstVisibleDate = mBaseDate!!.monthDay
+        val display = DisplayMonth()
+        mVisibleDayNumbers = IntArray(mNumDays) {
+            display.at(mFirstJulianDay + it).get(DisplayCalendar.DAY_OF_MONTH)
+        }
         mFirstVisibleDayOfWeek = mBaseDate!!.weekDay
     }
 
@@ -1838,11 +1840,8 @@ class DayView(
     }
 
     private fun drawDayHeader(dayStr: String?, day: Int, cell: Int, canvas: Canvas, p: Paint) {
-        var dateNum = mFirstVisibleDate + day
+        val dateNum = mVisibleDayNumbers[day]
         var x: Int
-        if (dateNum > mMonthLength) {
-            dateNum -= mMonthLength
-        }
         p.setAntiAlias(true)
         val todayIndex = mTodayJulianDay - mFirstJulianDay
         // Draw day of the month

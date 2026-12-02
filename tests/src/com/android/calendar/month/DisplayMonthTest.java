@@ -1,0 +1,81 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.android.calendar.month;
+
+import android.test.AndroidTestCase;
+import android.text.format.Time;
+import com.android.calendar.DisplayMonth;
+import com.android.calendar.Utils;
+import java.util.HashMap;
+import java.util.Locale;
+
+public class DisplayMonthTest extends AndroidTestCase {
+    private static Time date(int year, int month, int day, String zone) {
+        Time local = new Time(zone);
+        local.set(day, month - 1, year);
+        local.normalize(true);
+        return local;
+    }
+
+    private static int julian(Time time) {
+        return Time.getJulianDay(time.toMillis(false), time.gmtoff);
+    }
+
+    public void testScrollCanFocusEveryDayOfAShortMonth() {
+        for (int day = 0; day < 7; day++) {
+            assertEquals(2461300 + day, DisplayMonth.Companion.scrollDay(2461300, -day * 10, 70));
+        }
+    }
+
+    public void testLabelsAndCivilHitTargetsAcrossRepublicanNewYear() {
+        Locale saved = Locale.getDefault();
+        try {
+            for (String zone : new String[] {"Europe/Paris", "America/Los_Angeles"}) {
+                Locale.setDefault(Locale.forLanguageTag("fr-u-ca-frrev"));
+                assertWeek(2026, 9, 21, zone, new int[] {5, 6, 1, 2, 3, 4, 5}, 2, 17);
+                assertWeek(2027, 9, 20, zone, new int[] {3, 4, 5, 1, 2, 3, 4}, 3, 18);
+                Locale.setDefault(Locale.FRANCE);
+                assertWeek(2026, 9, 21, zone, new int[] {21, 22, 23, 24, 25, 26, 27}, 7, 1);
+            }
+        } finally {
+            Locale.setDefault(saved);
+        }
+    }
+
+    private void assertWeek(int year, int month, int day, String zone, int[] labels,
+            int focusDays, int firstOfMonth) {
+        Time monday = date(year, month, day, zone);
+        int start = julian(monday);
+        int focus = new DisplayMonth().firstDay(monday);
+        assertEquals(julian(date(year, month, firstOfMonth, zone)), focus);
+        MonthWeekEventsView row = new MonthWeekEventsView(getContext());
+        HashMap<String, Integer> params = new HashMap<>();
+        params.put(SimpleWeekView.VIEW_PARAMS_WEEK,
+                Utils.getWeeksSinceEpochFromJulianDay(start, Time.MONDAY));
+        params.put(SimpleWeekView.VIEW_PARAMS_WEEK_START, Time.MONDAY);
+        params.put(SimpleWeekView.VIEW_PARAMS_FOCUS_MONTH, focus);
+        row.setWeekParams(params, zone);
+        row.layout(0, 0, 700, 100);
+        assertEquals(start, row.getFirstJulianDay());
+        for (int i = 0; i < labels.length; i++) {
+            assertEquals(Integer.toString(labels[i]), row.mDayNumbers[i]);
+            assertEquals(i < focusDays, row.mFocusDay[i]);
+            Time hit = row.getDayFromLocation((i + 0.5f) * 100);
+            Time expected = date(year, month, day + i, zone);
+            assertEquals(expected.toMillis(false), hit.toMillis(false));
+        }
+    }
+}

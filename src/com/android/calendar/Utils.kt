@@ -1516,7 +1516,8 @@ object Utils {
         val now = Time(timezone)
         now.setToNow()
         now.normalize(false)
-        today.setDayOfMonth(now.monthDay)
+        val julianDay = Time.getJulianDay(now.toMillis(false), now.gmtoff)
+        today.setDayOfMonth(DisplayMonth().at(julianDay).get(android.icu.util.Calendar.DAY_OF_MONTH))
         icon.mutate()
         icon.setDrawableByLayerId(R.id.today_icon_day, today)
     }
