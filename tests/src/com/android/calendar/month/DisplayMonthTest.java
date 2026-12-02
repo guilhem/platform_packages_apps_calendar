@@ -16,15 +16,18 @@
 package com.android.calendar.month;
 
 import android.test.AndroidTestCase;
+import android.text.format.DateUtils;
 import android.text.format.Time;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
 import com.android.calendar.DisplayMonth;
+import com.android.calendar.Event;
 import com.android.calendar.R;
 import com.android.calendar.Utils;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Locale;
 
@@ -124,6 +127,56 @@ public class DisplayMonthTest extends AndroidTestCase {
         } finally {
             Locale.setDefault(saved);
         }
+    }
+
+    public void testTimedDnaUsesAllVisibleDays() {
+        int first = Time.EPOCH_JULIAN_DAY;
+        int morning = 0xff123456;
+        int evening = 0xff654321;
+        int outside = 0xff147258;
+        for (int count : new int[] {5, 6, 7, 10}) {
+            int[] dayXs = new int[count];
+            ArrayList<Event> events = new ArrayList<>();
+            for (int column = 0; column < count; column++) {
+                int day = first + column;
+                dayXs[column] = (column + 1) * 20;
+                events.add(timedEvent(morning, day, 540, day, 600));
+                // Clip a timed event crossing midnight after the last visible day.
+                events.add(column == count - 1
+                        ? timedEvent(evening, day, 1380, day + 1, 30)
+                        : timedEvent(evening, day, 900, day, 960));
+            }
+            events.add(timedEvent(outside, first + count, 540, first + count, 600));
+
+            HashMap<Integer, Utils.DNAStrand> strands = Utils.createDNAStrands(
+                    first, events, 0, 144, 2, dayXs, getContext());
+            for (int color : new int[] {morning, evening}) {
+                float[] points = strands.get(color).points;
+                assertEquals("strand length for " + count + " days", count * 4, points.length);
+                for (int column = 0; column < count; column++) {
+                    int segment = column * 4;
+                    assertEquals((float) dayXs[column], points[segment], 0f);
+                    assertEquals((float) dayXs[column], points[segment + 2], 0f);
+                    assertTrue(points[segment + 1] < points[segment + 3]);
+                }
+            }
+            assertFalse(strands.containsKey(outside));
+        }
+    }
+
+    private static Event timedEvent(int color, int startDay, int startTime,
+            int endDay, int endTime) {
+        Event event = new Event();
+        event.color = color;
+        event.startDay = startDay;
+        event.startTime = startTime;
+        event.startMillis = (startDay - Time.EPOCH_JULIAN_DAY) * DateUtils.DAY_IN_MILLIS
+                + startTime * DateUtils.MINUTE_IN_MILLIS;
+        event.endDay = endDay;
+        event.endTime = endTime;
+        event.endMillis = (endDay - Time.EPOCH_JULIAN_DAY) * DateUtils.DAY_IN_MILLIS
+                + endTime * DateUtils.MINUTE_IN_MILLIS;
+        return event;
     }
 
     private void assertDecadeRow(int year, int month, int day, int count, int firstLabel) {
