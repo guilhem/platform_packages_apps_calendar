@@ -17,8 +17,14 @@ package com.android.calendar.month;
 
 import android.test.AndroidTestCase;
 import android.text.format.Time;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
 import com.android.calendar.DisplayMonth;
+import com.android.calendar.R;
 import com.android.calendar.Utils;
+import java.lang.reflect.Field;
 import java.util.HashMap;
 import java.util.Locale;
 
@@ -54,6 +60,96 @@ public class DisplayMonthTest extends AndroidTestCase {
         } finally {
             Locale.setDefault(saved);
         }
+    }
+
+    public void testDecadeRowsAndPaging() {
+        DisplayMonth display = new DisplayMonth(Locale.forLanguageTag("fr-u-ca-frrev"));
+        assertTrue(display.getUsesDecades());
+        assertFalse(new DisplayMonth(Locale.FRANCE).getUsesDecades());
+        for (String zone : new String[] {"Europe/Paris", "America/Los_Angeles"}) {
+            int fructidor = julian(date(2026, 8, 18, zone));
+            int festivals = julian(date(2026, 9, 17, zone));
+            int vendemiaire = julian(date(2026, 9, 23, zone));
+            int row = display.decadeRow(fructidor);
+            assertEquals(fructidor, display.decadeStart(row));
+            assertEquals(fructidor + 10, display.decadeStart(row + 1));
+            assertEquals(fructidor + 20, display.decadeStart(row + 2));
+            assertEquals(festivals, display.decadeStart(row + 3));
+            assertEquals(vendemiaire, display.decadeStart(row + 4));
+            assertEquals(10, display.decadeSize(fructidor));
+            assertEquals(6, display.decadeSize(festivals));
+            assertEquals(5, display.decadeSize(julian(date(2027, 9, 18, zone))));
+            assertEquals("primidi", display.decadeLabel(fructidor));
+            assertEquals("décadi", display.decadeLabel(fructidor + 29));
+            assertEquals("Révolution", display.decadeLabel(festivals + 5));
+            assertEquals(festivals + 5, display.adjacentDecadeDay(fructidor + 29, true));
+            assertEquals(vendemiaire + 5, display.adjacentDecadeDay(festivals + 5, true));
+            assertEquals(festivals + 5, display.adjacentDecadeDay(vendemiaire + 9, false));
+            assertEquals(fructidor + 20, display.adjacentDecadeDay(festivals, false));
+        }
+    }
+
+    public void testComplementaryDaysLeaveInactiveCells() {
+        Locale saved = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.forLanguageTag("fr-u-ca-frrev"));
+            assertDecadeRow(2026, 9, 7, 10, 21);
+            assertDecadeRow(2026, 9, 17, 6, 1);
+            assertDecadeRow(2027, 9, 18, 5, 1);
+            assertDecadeRow(2027, 9, 23, 10, 1);
+        } finally {
+            Locale.setDefault(saved);
+        }
+    }
+
+    public void testFestivalRowKeepsAllTenSharedHeaders() throws ReflectiveOperationException {
+        Locale saved = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.forLanguageTag("fr-u-ca-frrev"));
+            Time festivals = date(2026, 9, 17, "Europe/Paris");
+            SimpleDayPickerFragment fragment = new SimpleDayPickerFragment(festivals.toMillis(true));
+            fragment.mDayNamesHeader = (ViewGroup) LayoutInflater.from(getContext()).inflate(
+                    R.layout.full_month_header, null);
+            Field selectedMonth = SimpleDayPickerFragment.class
+                    .getDeclaredField("mCurrentMonthDisplayed");
+            selectedMonth.setAccessible(true);
+            selectedMonth.setInt(fragment, julian(festivals));
+            fragment.updateHeader();
+            for (int column = 0; column < 10; column++) {
+                TextView header = (TextView) fragment.mDayNamesHeader.getChildAt(column + 1);
+                assertEquals(View.VISIBLE, header.getVisibility());
+                assertEquals(DisplayMonth.Companion.decadeColumnName(column),
+                        header.getContentDescription());
+            }
+        } finally {
+            Locale.setDefault(saved);
+        }
+    }
+
+    private void assertDecadeRow(int year, int month, int day, int count, int firstLabel) {
+        String zone = "America/Los_Angeles";
+        DisplayMonth display = new DisplayMonth();
+        int julianDay = julian(date(year, month, day, zone));
+        SimpleWeeksAdapter adapter = new SimpleWeeksAdapter(getContext(), new HashMap<>());
+        int rowIndex = display.decadeRow(julianDay);
+        HashMap<String, Integer> params = new HashMap<>();
+        adapter.setDayParams(params, rowIndex);
+        MonthWeekEventsView row = new MonthWeekEventsView(getContext());
+        row.setWeekParams(params, zone);
+        row.layout(0, 0, 1000, 100);
+        assertEquals(julianDay, row.getFirstJulianDay());
+        assertEquals(10, row.mDayNumbers.length);
+        for (int i = 0; i < 10; i++) {
+            Time hit = row.getDayFromLocation((i + 0.5f) * 100);
+            if (i < count) {
+                assertEquals(Integer.toString(firstLabel + i), row.mDayNumbers[i]);
+                assertEquals(date(year, month, day + i, zone).toMillis(false), hit.toMillis(false));
+            } else {
+                assertNull(row.mDayNumbers[i]);
+                assertNull(hit);
+            }
+        }
+        assertNull(row.getDayFromLocation(1000));
     }
 
     private void assertWeek(int year, int month, int day, String zone, int[] labels,

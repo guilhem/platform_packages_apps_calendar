@@ -17,6 +17,7 @@ package com.android.calendar.month
 // TODO Remove calendar imports when the required methods have been
 // refactored into the public api
 import com.android.calendar.CalendarController
+import com.android.calendar.DisplayMonth
 import com.android.calendar.Utils
 import android.content.Context
 import android.text.format.Time
@@ -59,6 +60,37 @@ open class SimpleWeeksAdapter(context: Context, params: HashMap<String?, Int?>?)
     protected var mNumWeeks = DEFAULT_NUM_WEEKS
     protected var mDaysPerWeek = DEFAULT_DAYS_PER_WEEK
     protected var mFocusMonth = DEFAULT_MONTH_FOCUS
+    private val mDisplayMonth = DisplayMonth()
+
+    internal fun positionForDay(julianDay: Int): Int = if (mDisplayMonth.usesDecades) {
+        mDisplayMonth.decadeRow(julianDay)
+    } else {
+        Utils.getWeeksSinceEpochFromJulianDay(julianDay, mFirstDayOfWeek)
+    }
+
+    protected fun setDayParams(params: HashMap<String?, Int?>, position: Int) {
+        params[SimpleWeekView.VIEW_PARAMS_WEEK] = position
+        params[SimpleWeekView.VIEW_PARAMS_FOCUS_MONTH] = mFocusMonth
+        if (mDisplayMonth.usesDecades) {
+            val first = mDisplayMonth.decadeStart(position)
+            val days = mDisplayMonth.decadeSize(first)
+            params[SimpleWeekView.VIEW_PARAMS_FIRST_JULIAN_DAY] = first
+            params[SimpleWeekView.VIEW_PARAMS_VALID_DAYS] = days
+            params[SimpleWeekView.VIEW_PARAMS_SHOW_WK_NUM] = 0
+            params[SimpleWeekView.VIEW_PARAMS_WEEK_START] = 0
+            params[SimpleWeekView.VIEW_PARAMS_NUM_DAYS] = DisplayMonth.DAYS_PER_DECADE
+            val selected = mSelectedDay!!
+            val selectedColumn = Time.getJulianDay(selected.toMillis(true), selected.gmtoff) - first
+            params[SimpleWeekView.VIEW_PARAMS_SELECTED_DAY] =
+                    if (selectedColumn in 0 until days) selectedColumn else -1
+        } else {
+            params[SimpleWeekView.VIEW_PARAMS_SELECTED_DAY] =
+                    if (mSelectedWeek == position) mSelectedDay!!.weekDay else -1
+            params[SimpleWeekView.VIEW_PARAMS_SHOW_WK_NUM] = if (mShowWeekNumber) 1 else 0
+            params[SimpleWeekView.VIEW_PARAMS_WEEK_START] = mFirstDayOfWeek
+            params[SimpleWeekView.VIEW_PARAMS_NUM_DAYS] = mDaysPerWeek
+        }
+    }
 
     /**
      * Set up the gesture detector and selected time
@@ -84,7 +116,7 @@ open class SimpleWeeksAdapter(context: Context, params: HashMap<String?, Int?>?)
             // Casting from Int? --> Int
             mFocusMonth = params.get(WEEK_PARAMS_FOCUS_MONTH) as Int
         }
-        if (params.containsKey(WEEK_PARAMS_FOCUS_MONTH)) {
+        if (params.containsKey(WEEK_PARAMS_NUM_WEEKS)) {
             // Casting from Int? --> Int
             mNumWeeks = params.get(WEEK_PARAMS_NUM_WEEKS) as Int
         }
@@ -100,7 +132,7 @@ open class SimpleWeeksAdapter(context: Context, params: HashMap<String?, Int?>?)
             // Casting from Int? --> Int
             val julianDay: Int = params.get(WEEK_PARAMS_JULIAN_DAY) as Int
             mSelectedDay?.setJulianDay(julianDay)
-            mSelectedWeek = Utils.getWeeksSinceEpochFromJulianDay(julianDay, mFirstDayOfWeek)
+            mSelectedWeek = positionForDay(julianDay)
         }
         if (params.containsKey(WEEK_PARAMS_DAYS_PER_WEEK)) {
             // Casting from Int? --> Int
@@ -117,9 +149,7 @@ open class SimpleWeeksAdapter(context: Context, params: HashMap<String?, Int?>?)
     open fun setSelectedDay(selectedTime: Time?) {
         mSelectedDay?.set(selectedTime)
         val millis: Long = mSelectedDay!!.normalize(true)
-        mSelectedWeek = Utils.getWeeksSinceEpochFromJulianDay(
-            Time.getJulianDay(millis, mSelectedDay!!.gmtoff), mFirstDayOfWeek
-        )
+        mSelectedWeek = positionForDay(Time.getJulianDay(millis, mSelectedDay!!.gmtoff))
         notifyDataSetChanged()
     }
 
@@ -141,7 +171,7 @@ open class SimpleWeeksAdapter(context: Context, params: HashMap<String?, Int?>?)
 
     @Override
     override fun getCount(): Int {
-        return WEEK_COUNT
+        return if (mDisplayMonth.usesDecades) mDisplayMonth.decadeRowCount() else WEEK_COUNT
     }
 
     @Override
@@ -177,22 +207,12 @@ open class SimpleWeeksAdapter(context: Context, params: HashMap<String?, Int?>?)
             drawingParams = HashMap<String?, Int?>()
         }
         drawingParams.clear()
-        var selectedDay = -1
-        if (mSelectedWeek == position) {
-            selectedDay = mSelectedDay!!.weekDay
-        }
-
         // pass in all the view parameters
         drawingParams.put(
             SimpleWeekView.VIEW_PARAMS_HEIGHT,
             (parent.getHeight() - WEEK_7_OVERHANG_HEIGHT) / mNumWeeks
         )
-        drawingParams.put(SimpleWeekView.VIEW_PARAMS_SELECTED_DAY, selectedDay)
-        drawingParams.put(SimpleWeekView.VIEW_PARAMS_SHOW_WK_NUM, if (mShowWeekNumber) 1 else 0)
-        drawingParams.put(SimpleWeekView.VIEW_PARAMS_WEEK_START, mFirstDayOfWeek)
-        drawingParams.put(SimpleWeekView.VIEW_PARAMS_NUM_DAYS, mDaysPerWeek)
-        drawingParams.put(SimpleWeekView.VIEW_PARAMS_WEEK, position)
-        drawingParams.put(SimpleWeekView.VIEW_PARAMS_FOCUS_MONTH, mFocusMonth)
+        setDayParams(drawingParams, position)
         v.setWeekParams(drawingParams, mSelectedDay!!.timezone)
         v.invalidate()
         return v

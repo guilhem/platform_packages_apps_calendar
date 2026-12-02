@@ -93,6 +93,7 @@ class AllInOneActivity : Activity(), EventHandler, OnSharedPreferenceChangeListe
     private var mShowCalendarControls = false
     private var mShowEventInfoFullScreen = false
     private var mWeekNum = 0
+    private val mDisplayMonth = DisplayMonth()
     private var mCalendarControlsAnimationTime = 0
     private var mControlsAnimateWidth = 0
     private var mControlsAnimateHeight = 0
@@ -836,12 +837,14 @@ class AllInOneActivity : Activity(), EventHandler, OnSharedPreferenceChangeListe
     private fun updateSecondaryTitleFields(visibleMillisSinceEpoch: Long) {
         mShowWeekNum = Utils.getShowWeekNumber(this)
         mTimeZone = Utils.getTimeZone(this, mHomeTimeUpdater)
-        if (visibleMillisSinceEpoch != -1L) {
-            val weekNum: Int = Utils.getWeekNumberFromTime(visibleMillisSinceEpoch, this)
-            mWeekNum = weekNum
-        }
+        val time = Time(mTimeZone)
+        val julianDay = if (visibleMillisSinceEpoch != -1L) {
+            time.set(visibleMillisSinceEpoch)
+            mWeekNum = Utils.getWeekNumberFromTime(visibleMillisSinceEpoch, this)
+            Time.getJulianDay(visibleMillisSinceEpoch, time.gmtoff)
+        } else Int.MIN_VALUE
         if (mShowWeekNum && mCurrentView == ViewType.WEEK && mIsTabletConfig &&
-            mWeekTextView != null
+            mWeekTextView != null && !mDisplayMonth.containsDecade(julianDay)
         ) {
             val weekString: String = getResources().getQuantityString(
                 R.plurals.weekN, mWeekNum,
@@ -851,9 +854,6 @@ class AllInOneActivity : Activity(), EventHandler, OnSharedPreferenceChangeListe
             mWeekTextView?.setVisibility(View.VISIBLE)
         } else if (visibleMillisSinceEpoch != -1L && mWeekTextView != null &&
             mCurrentView == ViewType.DAY && mIsTabletConfig) {
-            val time = Time(mTimeZone)
-            time.set(visibleMillisSinceEpoch)
-            val julianDay: Int = Time.getJulianDay(visibleMillisSinceEpoch, time.gmtoff)
             time.setToNow()
             val todayJulianDay: Int = Time.getJulianDay(time.toMillis(false), time.gmtoff)
             val dayString: String = Utils.getDayOfWeekString(

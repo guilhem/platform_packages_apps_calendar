@@ -61,6 +61,8 @@ open class SimpleWeekView(context: Context) : View(context) {
 
     // How many days to display
     @JvmField protected var mNumDays = DEFAULT_NUM_DAYS
+    @JvmField protected var mValidDays = DEFAULT_NUM_DAYS
+    @JvmField protected var mIsDecade = false
 
     // The number of days + a spot for week number if it is displayed
     @JvmField protected var mNumCells = mNumDays
@@ -158,6 +160,9 @@ open class SimpleWeekView(context: Context) : View(context) {
                         false
                     }
         }
+        val firstJulianDay = params[VIEW_PARAMS_FIRST_JULIAN_DAY]
+        mIsDecade = firstJulianDay != null
+        mValidDays = params[VIEW_PARAMS_VALID_DAYS] ?: mNumDays
         mNumCells = if (mShowWeekNum) mNumDays + 1 else mNumDays
 
         // Allocate space for caching the day numbers and focus values
@@ -165,7 +170,7 @@ open class SimpleWeekView(context: Context) : View(context) {
         mFocusDay = BooleanArray(mNumCells)
         mOddMonth = BooleanArray(mNumCells)
         mWeek = (params.get(VIEW_PARAMS_WEEK))!!.toInt()
-        val julianMonday: Int = Utils.getJulianMondayFromWeeksSinceEpoch(mWeek)
+        val julianMonday = firstJulianDay ?: Utils.getJulianMondayFromWeeksSinceEpoch(mWeek)
         val time = Time(tz)
         time.setJulianDay(julianMonday)
 
@@ -182,7 +187,7 @@ open class SimpleWeekView(context: Context) : View(context) {
         // Now adjust our starting day based on the start day of the week
         // If the week is set to start on a Saturday the first week will be
         // Dec 27th 1969 -Jan 2nd, 1970
-        if (time.weekDay !== mWeekStart) {
+        if (!mIsDecade && time.weekDay !== mWeekStart) {
             var diff: Int = time.weekDay - mWeekStart
             if (diff < 0) {
                 diff += 7
@@ -190,7 +195,7 @@ open class SimpleWeekView(context: Context) : View(context) {
             time.monthDay -= diff
             time.normalize(true)
         }
-        mFirstJulianDay = Time.getJulianDay(time.toMillis(true), time.gmtoff)
+        mFirstJulianDay = firstJulianDay ?: Time.getJulianDay(time.toMillis(true), time.gmtoff)
 
         // Figure out what day today is
         val today = Time(tz)
@@ -202,7 +207,7 @@ open class SimpleWeekView(context: Context) : View(context) {
         ) else DEFAULT_FOCUS_MONTH
         val todayJulian = Time.getJulianDay(today.toMillis(false), today.gmtoff)
         var day = mFirstJulianDay
-        while (i < mNumCells) {
+        while (day < mFirstJulianDay + mValidDays) {
             val calendar = mDisplayMonth.at(day)
             val dayOfMonth = calendar.get(Calendar.DAY_OF_MONTH)
             mDayNumbers!![i] = dayOfMonth.toString()
@@ -258,14 +263,15 @@ open class SimpleWeekView(context: Context) : View(context) {
     open fun getDayFromLocation(x: Float): Time? {
         val dayStart =
                 if (mShowWeekNum) (mWidth - mPadding * 2) / mNumCells + mPadding else mPadding
-        if (x < dayStart || x > mWidth - mPadding) {
+        if (x < dayStart || x >= mWidth - mPadding) {
             return null
         }
         // Selection is (x - start) / (pixels/day) == (x -s) * day / pixels
         val dayPosition = ((x - dayStart) * mNumDays / (mWidth - dayStart - mPadding)).toInt()
+        if (dayPosition >= mValidDays) return null
         var day = mFirstJulianDay + dayPosition
         val time = Time(mTimeZone)
-        if (mWeek == 0) {
+        if (!mIsDecade && mWeek == 0) {
             // This week is weird...
             if (day < Time.EPOCH_JULIAN_DAY) {
                 day++
@@ -317,9 +323,9 @@ open class SimpleWeekView(context: Context) : View(context) {
      */
     protected open fun drawWeekNums(canvas: Canvas) {
         val y = (mHeight + MINI_DAY_NUMBER_TEXT_SIZE) / 2 - DAY_SEPARATOR_WIDTH
-        val nDays = mNumCells
+        val nDays = mValidDays + if (mShowWeekNum) 1 else 0
         var i = 0
-        val divisor = 2 * nDays
+        val divisor = 2 * mNumCells
         if (mShowWeekNum) {
             p.setTextSize(MINI_WK_NUMBER_TEXT_SIZE.toFloat())
             p.setStyle(Style.FILL)
@@ -430,6 +436,7 @@ open class SimpleWeekView(context: Context) : View(context) {
                 )
                 val accessEvent: AccessibilityEvent =
                         AccessibilityEvent.obtain(AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED)
+                decadeLabel(hover)?.let { accessEvent.text.add(it) }
                 accessEvent.getText().add(date)
                 sendAccessibilityEventUnchecked(accessEvent)
                 mLastHoverTime = hover
@@ -437,6 +444,10 @@ open class SimpleWeekView(context: Context) : View(context) {
         }
         return true
     }
+
+    protected fun decadeLabel(date: Time): String? = if (mIsDecade) {
+        mDisplayMonth.decadeLabel(Time.getJulianDay(date.toMillis(true), date.gmtoff))
+    } else null
 
     @JvmField var mLastHoverTime: Time? = null
 
@@ -457,6 +468,8 @@ open class SimpleWeekView(context: Context) : View(context) {
          * calculated using [Utils.getWeeksSinceEpochFromJulianDay]
          */
         const val VIEW_PARAMS_WEEK = "week"
+        const val VIEW_PARAMS_FIRST_JULIAN_DAY = "first_julian_day"
+        const val VIEW_PARAMS_VALID_DAYS = "valid_days"
 
         /**
          * This sets one of the days in this view as selected [Time.SUNDAY]

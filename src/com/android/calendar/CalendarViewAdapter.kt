@@ -55,6 +55,7 @@ class CalendarViewAdapter(context: Context, viewType: Int, showDate: Boolean) : 
     private val mStringBuilder: StringBuilder
     private var mMidnightHandler: Handler? = null // Used to run a time update every midnight
     private val mShowDate: Boolean // Spinner mode indicator (view name or view name with date)
+    private val mDisplayMonth = DisplayMonth()
 
     // Updates time specific variables (time-zone, today's Julian day).
     private val mTimeUpdater: Runnable = object : Runnable {
@@ -141,7 +142,8 @@ class CalendarViewAdapter(context: Context, viewType: Int, showDate: Boolean) : 
                     date.setText(buildFullDate())
                 }
                 ViewType.WEEK -> {
-                    if (Utils.getShowWeekNumber(mContext)) {
+                    if (Utils.getShowWeekNumber(mContext) &&
+                            !mDisplayMonth.containsDecade(selectedJulianDay())) {
                         weekDay.setVisibility(View.VISIBLE)
                         weekDay.setText(buildWeekNum())
                     } else {
@@ -236,32 +238,17 @@ class CalendarViewAdapter(context: Context, viewType: Int, showDate: Boolean) : 
         notifyDataSetChanged()
     }
 
+    private fun selectedJulianDay(): Int {
+        val time = Time(mTimeZone)
+        time.set(mMilliTime)
+        return Time.getJulianDay(mMilliTime, time.gmtoff)
+    }
+
     // Builds a string with the day of the week and the word yesterday/today/tomorrow
     // before it if applicable.
-    private fun buildDayOfWeek(): String {
-        val t = Time(mTimeZone)
-        t.set(mMilliTime)
-        val julianDay: Long = Time.getJulianDay(mMilliTime, t.gmtoff).toLong()
-        var dayOfWeek: String? = null
-        mStringBuilder.setLength(0)
-        dayOfWeek = if (julianDay == mTodayJulianDay) {
-            mContext.getString(R.string.agenda_today,
-                    DateUtils.formatDateRange(mContext, mFormatter, mMilliTime, mMilliTime,
-                            DateUtils.FORMAT_SHOW_WEEKDAY, mTimeZone).toString())
-        } else if (julianDay == mTodayJulianDay - 1) {
-            mContext.getString(R.string.agenda_yesterday,
-                    DateUtils.formatDateRange(mContext, mFormatter, mMilliTime, mMilliTime,
-                            DateUtils.FORMAT_SHOW_WEEKDAY, mTimeZone).toString())
-        } else if (julianDay == mTodayJulianDay + 1) {
-            mContext.getString(R.string.agenda_tomorrow,
-                    DateUtils.formatDateRange(mContext, mFormatter, mMilliTime, mMilliTime,
-                            DateUtils.FORMAT_SHOW_WEEKDAY, mTimeZone).toString())
-        } else {
-            DateUtils.formatDateRange(mContext, mFormatter, mMilliTime, mMilliTime,
-                    DateUtils.FORMAT_SHOW_WEEKDAY, mTimeZone).toString()
-        }
-        return dayOfWeek.toUpperCase()
-    }
+    private fun buildDayOfWeek(): String =
+            Utils.getDayOfWeekString(selectedJulianDay(), mTodayJulianDay.toInt(), mMilliTime,
+                    mContext)
 
     // Builds strings with different formats:
     // Full date: Month,day Year
@@ -304,6 +291,17 @@ class CalendarViewAdapter(context: Context, viewType: Int, showDate: Boolean) : 
     }
 
     private fun buildWeekDate(): String {
+        val julianDay = selectedJulianDay()
+        if (mDisplayMonth.containsDecade(julianDay)) {
+            val first = mDisplayMonth.decadeStart(mDisplayMonth.decadeRow(julianDay))
+            val days = mDisplayMonth.decadeSize(first)
+            val date = Time(mTimeZone)
+            val start = date.setJulianDay(first)
+            val end = date.setJulianDay(first + days - 1) + DateUtils.MINUTE_IN_MILLIS
+            mStringBuilder.setLength(0)
+            return DateUtils.formatDateRange(mContext, mFormatter, start, end,
+                    DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_NO_YEAR, mTimeZone).toString()
+        }
         // Calculate the start of the week, taking into account the "first day of the week"
         // setting.
         val t = Time(mTimeZone)
@@ -358,6 +356,10 @@ class CalendarViewAdapter(context: Context, viewType: Int, showDate: Boolean) : 
 
         // Initialize
         mButtonNames = context.getResources().getStringArray(R.array.buttons_list)
+        if (mDisplayMonth.usesDecades) {
+            mButtonNames[WEEK_BUTTON_INDEX] =
+                    if (Locale.getDefault().language == "fr") "Décade" else "Ten-day period"
+        }
         mInflater = context.getSystemService(Context.LAYOUT_INFLATER_SERVICE) as LayoutInflater
         mStringBuilder = StringBuilder(50)
         mFormatter = Formatter(mStringBuilder, Locale.getDefault())

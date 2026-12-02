@@ -86,12 +86,7 @@ class MonthByWeekAdapter(context: Context?, params: HashMap<String?, Int?>) :
 
     @Override
     override fun setSelectedDay(selectedTime: Time?) {
-        mSelectedDay?.set(selectedTime)
-        val millis: Long = mSelectedDay!!.normalize(true)
-        mSelectedWeek = Utils.getWeeksSinceEpochFromJulianDay(
-            Time.getJulianDay(millis, mSelectedDay!!.gmtoff), mFirstDayOfWeek
-        )
-        notifyDataSetChanged()
+        super.setSelectedDay(selectedTime)
     }
 
     fun setEvents(firstJulianDay: Int, numDays: Int, events: ArrayList<Event>?) {
@@ -194,26 +189,33 @@ class MonthByWeekAdapter(context: Context?, params: HashMap<String?, Int?>) :
         v.setLayoutParams(params)
         v.setClickable(true)
         v.setOnTouchListener(this)
-        var selectedDay = -1
-        if (mSelectedWeek === position) {
-            selectedDay = mSelectedDay!!.weekDay
-        }
         drawingParams.put(
             SimpleWeekView.VIEW_PARAMS_HEIGHT,
             (parent.getHeight() + parent.getTop()) / mNumWeeks
         )
-        drawingParams.put(SimpleWeekView.VIEW_PARAMS_SELECTED_DAY, selectedDay)
-        drawingParams.put(SimpleWeekView.VIEW_PARAMS_SHOW_WK_NUM, if (mShowWeekNumber) 1 else 0)
-        drawingParams.put(SimpleWeekView.VIEW_PARAMS_WEEK_START, mFirstDayOfWeek)
-        drawingParams.put(SimpleWeekView.VIEW_PARAMS_NUM_DAYS, mDaysPerWeek)
-        drawingParams.put(SimpleWeekView.VIEW_PARAMS_WEEK, position)
-        drawingParams.put(SimpleWeekView.VIEW_PARAMS_FOCUS_MONTH, mFocusMonth)
+        setDayParams(drawingParams, position)
         drawingParams.put(MonthWeekEventsView.VIEW_PARAMS_ORIENTATION, mOrientation)
         if (isAnimatingToday) {
             drawingParams.put(MonthWeekEventsView.VIEW_PARAMS_ANIMATE_TODAY, 1)
             mAnimateToday = false
         }
         v.setWeekParams(drawingParams, mSelectedDay!!.timezone)
+        if (drawingParams.containsKey(SimpleWeekView.VIEW_PARAMS_FIRST_JULIAN_DAY)) {
+            val start = v.getFirstJulianDay() - mFirstJulianDay
+            val days = drawingParams[SimpleWeekView.VIEW_PARAMS_VALID_DAYS]!!
+            val events = mEventDayList
+            if (start >= 0 && start + days <= events.size) {
+                val rowEvents = List(days) { ArrayList<Event?>(events[start + it]) }
+                // DNA needs each event once, in the order returned by the provider.
+                val end = v.getFirstJulianDay() + days - 1
+                val overlapping = mEvents.orEmpty().filter {
+                    it.startDay <= end && it.endDay >= v.getFirstJulianDay()
+                }
+                v.setEvents(rowEvents, if (overlapping.isEmpty()) null else ArrayList(overlapping))
+            } else {
+                v.setEvents(null, null)
+            }
+        }
         return v
     }
 

@@ -1286,32 +1286,15 @@ object Utils {
         context: Context
     ): String {
         getTimeZone(context, null)
-        val flags: Int = DateUtils.FORMAT_SHOW_WEEKDAY
-        var dayViewText: String
-        dayViewText = if (julianDay == todayJulianDay) {
-            context.getString(
-                R.string.agenda_today,
-                mTZUtils?.formatDateRange(context, millis, millis, flags)
-                    .toString()
-            )
-        } else if (julianDay == todayJulianDay - 1) {
-            context.getString(
-                R.string.agenda_yesterday,
-                mTZUtils?.formatDateRange(context, millis, millis, flags)
-                    .toString()
-            )
-        } else if (julianDay == todayJulianDay + 1) {
-            context.getString(
-                R.string.agenda_tomorrow,
-                mTZUtils?.formatDateRange(context, millis, millis, flags)
-                    .toString()
-            )
-        } else {
-            mTZUtils?.formatDateRange(context, millis, millis, flags)
-                .toString()
+        val dayName = DisplayMonth().decadeLabel(julianDay) ?: mTZUtils?.formatDateRange(
+                context, millis, millis, DateUtils.FORMAT_SHOW_WEEKDAY).toString()
+        val dayViewText = when (julianDay) {
+            todayJulianDay -> context.getString(R.string.agenda_today, dayName)
+            todayJulianDay - 1 -> context.getString(R.string.agenda_yesterday, dayName)
+            todayJulianDay + 1 -> context.getString(R.string.agenda_tomorrow, dayName)
+            else -> dayName
         }
-        dayViewText = dayViewText.toUpperCase()
-        return dayViewText
+        return dayViewText.toUpperCase()
     }
 
     // Calculate the time until midnight + 1 second and set the handler to
